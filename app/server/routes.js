@@ -10,8 +10,12 @@ router.get('/health', (_req, res) => {
 });
 
 router.post('/telegram/webhook', async (req, res) => {
-  await processWebhookUpdate(req.body);
-  res.sendStatus(200);
+  try {
+    await processWebhookUpdate(req.body);
+  } catch (err) {
+    console.error('[telegram] webhook failed:', err.message);
+  }
+  if (!res.headersSent) res.sendStatus(200);
 });
 
 const api = Router();

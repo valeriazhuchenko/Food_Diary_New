@@ -9,13 +9,26 @@ let bootstrapped = false;
 
 function bootstrap() {
   if (bootstrapped) return;
-  initFirebase();
+
+  try {
+    initFirebase();
+  } catch (err) {
+    console.error('[firebase] bootstrap failed:', err.message);
+  }
 
   const onVercel = process.env.VERCEL === '1';
-  initTelegram({ serverless: onVercel });
+  try {
+    initTelegram({ serverless: onVercel });
+  } catch (err) {
+    console.error('[telegram] bootstrap failed:', err.message);
+  }
 
   if (!onVercel) {
-    startReminderScheduler();
+    try {
+      startReminderScheduler();
+    } catch (err) {
+      console.error('[reminders] bootstrap failed:', err.message);
+    }
   }
 
   bootstrapped = true;

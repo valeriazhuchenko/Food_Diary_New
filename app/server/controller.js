@@ -1,5 +1,5 @@
 import { FieldValue } from 'firebase-admin/firestore';
-import { getDb, memory } from './firebase.js';
+import { getDb, getFirebaseStatus, memory } from './firebase.js';
 import {
   HUNGER_SCALE,
   SATIETY_SCALE,
@@ -58,6 +58,7 @@ export function getBotStatus(_req, res) {
     webhookUrl,
     webappUrl: process.env.WEBAPP_URL || null,
     vercel: process.env.VERCEL === '1',
+    firebase: getFirebaseStatus(),
   });
 }
 
@@ -158,17 +159,24 @@ export async function joinChallenge(req, res) {
   const uid = userId(req);
   const db = getDb();
   if (db) {
-    await db
-      .collection('users')
-      .doc(uid)
-      .collection('challengeJoins')
-      .doc(challengeId)
-      .set({ joinedAt: new Date().toISOString() });
-    await db
-      .collection('challenges')
-      .doc(challengeId)
-      .set({ participants: FieldValue.increment(1) }, { merge: true })
-      .catch(() => {});
+    try {
+      await db
+        .collection('users')
+        .doc(uid)
+        .collection('challengeJoins')
+        .doc(challengeId)
+        .set({ joinedAt: new Date().toISOString() });
+      await db
+        .collection('challenges')
+        .doc(challengeId)
+        .set({ participants: FieldValue.increment(1) }, { merge: true })
+        .catch(() => {});
+    } catch (err) {
+      console.error('[firebase] joinChallenge failed:', err.message);
+      memory.challenges.set(`${uid}:${challengeId}`, {
+        joinedAt: new Date().toISOString(),
+      });
+    }
   } else {
     memory.challenges.set(`${uid}:${challengeId}`, {
       joinedAt: new Date().toISOString(),
@@ -183,12 +191,16 @@ export async function getMyChallenges(req, res) {
   const db = getDb();
 
   if (db) {
-    const snap = await db
-      .collection('users')
-      .doc(uid)
-      .collection('challengeJoins')
-      .get();
-    return res.json({ joined: snap.docs.map((d) => d.id) });
+    try {
+      const snap = await db
+        .collection('users')
+        .doc(uid)
+        .collection('challengeJoins')
+        .get();
+      return res.json({ joined: snap.docs.map((d) => d.id) });
+    } catch (err) {
+      console.error('[firebase] getMyChallenges failed:', err.message);
+    }
   }
 
   const joined = [];

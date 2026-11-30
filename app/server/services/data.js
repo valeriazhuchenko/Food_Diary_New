@@ -238,14 +238,19 @@ export function getPortionsProgress(meals) {
 export async function getMeals(uid, limit = 50) {
   const db = getDb();
   if (db) {
-    const snap = await db
-      .collection('users')
-      .doc(uid)
-      .collection('meals')
-      .orderBy('createdAt', 'desc')
-      .limit(limit)
-      .get();
-    return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    try {
+      const snap = await db
+        .collection('users')
+        .doc(uid)
+        .collection('meals')
+        .orderBy('createdAt', 'desc')
+        .limit(limit)
+        .get();
+      return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    } catch (err) {
+      console.error('[firebase] getMeals failed:', err.message);
+      return memory.meals.get(uid) || [];
+    }
   }
   return memory.meals.get(uid) || [];
 }
@@ -279,12 +284,16 @@ export async function createMeal(uid, data) {
 
   const db = getDb();
   if (db) {
-    const ref = await db
-      .collection('users')
-      .doc(uid)
-      .collection('meals')
-      .add(meal);
-    return { id: ref.id, ...meal };
+    try {
+      const ref = await db
+        .collection('users')
+        .doc(uid)
+        .collection('meals')
+        .add(meal);
+      return { id: ref.id, ...meal };
+    } catch (err) {
+      console.error('[firebase] createMeal failed:', err.message);
+    }
   }
 
   const id = `mem_${Date.now()}`;
@@ -449,6 +458,56 @@ export async function getReminder(uid) {
   return memory.reminders.get(uid) || null;
 }
 
+const DIALOG_TTL_MS = 30 * 60 * 1000;
+
+function isFreshDialog(dialog) {
+  if (!dialog?.updatedAt) return false;
+  return Date.now() - new Date(dialog.updatedAt).getTime() < DIALOG_TTL_MS;
+}
+
+export async function getLogDialog(uid) {
+  const db = getDb();
+  let dialog = null;
+  if (db) {
+    try {
+      const doc = await db.collection('users').doc(uid).collection('meta').doc('logDialog').get();
+      dialog = doc.exists ? doc.data() : null;
+    } catch (err) {
+      console.error('[firebase] getLogDialog failed:', err.message);
+      dialog = memory.dialogs.get(uid) || null;
+    }
+  } else {
+    dialog = memory.dialogs.get(uid) || null;
+  }
+  if (!isFreshDialog(dialog)) {
+    if (dialog) await clearLogDialog(uid);
+    return null;
+  }
+  return dialog;
+}
+
+export async function saveLogDialog(uid, dialog) {
+  const payload = { ...dialog, updatedAt: new Date().toISOString() };
+  memory.dialogs.set(uid, payload);
+  const db = getDb();
+  if (db) {
+    try {
+      await db.collection('users').doc(uid).collection('meta').doc('logDialog').set(payload);
+    } catch (err) {
+      console.error('[firebase] saveLogDialog failed:', err.message);
+    }
+  }
+  return payload;
+}
+
+export async function clearLogDialog(uid) {
+  memory.dialogs.delete(uid);
+  const db = getDb();
+  if (db) {
+    await db.collection('users').doc(uid).collection('meta').doc('logDialog').delete().catch(() => {});
+  }
+}
+
 export async function getAllActiveReminders() {
   const db = getDb();
   const result = [];
@@ -548,10 +607,7 @@ export function formatTodayReport(stats) {
 
   text += '\n*Приёмы:*\n';
   for (const m of stats.meals.slice(0, 5)) {
-    const time = new Date(m.createdAt).toLocaleTimeString('ru-RU', {
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    const time = formatClock(m.createdAt);
     const plate = m.usedPlateMethod ? ' [тарелка]' : '';
     text += `• ${time} ${m.name}${plate}\n  голод ${m.hungerBefore} → сытость ${m.satietyAfter}\n`;
   }
